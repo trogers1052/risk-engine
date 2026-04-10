@@ -15,7 +15,7 @@ psycopg2-binary==2.9.11
 redis==7.3.0
 
 # Kafka
-kafka-python==2.3.0
+kafka-python==2.3.1
 
 # Configuration
 pydantic==2.12.5
