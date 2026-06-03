@@ -23,7 +23,7 @@ pydantic-settings==2.13.1
 PyYAML==6.0.3
 
 # Shared platform infrastructure (config base, metrics shim, redis base, telegram)
-trading-py-commons @ git+https://github.com/trogers1052/trading-py-commons.git@v0.1.0
+trading-py-commons @ git+https://github.com/trogers1052/trading-py-commons.git@v0.2.0
 
 # Development & Testing
 pytest==9.0.2

@@ -5,68 +5,21 @@ Risk engine configuration.
 to inherit the shared Kafka/Redis/Telegram fields, Docker-secrets loading
 (``/run/secrets/<name>`` via ``SECRET_FIELDS``), and the ``redis_url`` helper.
 
-The ``from_yaml`` precedence logic (**env > YAML > defaults**) is kept local
-and unchanged: risk-engine has *nested* config sections (position_sizing,
-portfolio_risk, var, ...) with their own env vars, which the base class's
-flat ``from_yaml`` does not handle. The repo's verified per-field nested
-flattening is preserved exactly so the capital-affecting precedence tests
-stay green.
+The ``from_yaml`` precedence logic (**env > YAML > defaults**) is inherited
+from :class:`BaseServiceSettings`. As of trading-py-commons v0.2.0 the base
+``from_yaml`` handles *nested* config sections (position_sizing,
+portfolio_risk, var, ...) with their own ``RISK_<SECTION>__<FIELD>`` env vars
+generically (arbitrary-depth recursion), so risk-engine no longer carries a
+local override. The capital-affecting precedence tests run against the
+inherited method.
 """
 
-import os
 from pathlib import Path
 from typing import Any, ClassVar, Dict, List, Optional
 
-import yaml
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from trading_commons.config import BaseServiceSettings
-
-# Env var prefix / nested delimiter — kept in sync with ``RiskSettings``'
-# ``model_config``. Used by ``from_yaml`` to detect which fields are set via
-# environment so that YAML never shadows an env var (env > YAML > defaults).
-_ENV_PREFIX = "RISK_"
-_ENV_NESTED_DELIMITER = "__"
-
-# YAML keys that map directly to top-level RiskSettings fields.
-_TOP_LEVEL_KEYS = (
-    "redis_host",
-    "redis_port",
-    "redis_db",
-    "redis_password",
-    "redis_positions_key",
-    "timescale_host",
-    "timescale_port",
-    "timescale_db",
-    "timescale_user",
-    "timescale_password",
-    "log_level",
-)
-
-# YAML section names that map to nested config models.
-_NESTED_SECTIONS = (
-    "position_sizing",
-    "portfolio_risk",
-    "var",
-    "trade_risk",
-    "capital_temperature",
-)
-
-
-def _top_level_env_key(field: str) -> str:
-    """Env var name for a top-level field (e.g. ``RISK_REDIS_HOST``)."""
-    return f"{_ENV_PREFIX}{field.upper()}"
-
-
-def _nested_env_key(section: str, field: str) -> str:
-    """Env var name for a nested field.
-
-    e.g. ``RISK_POSITION_SIZING__RISK_PER_TRADE_PCT``.
-    """
-    return (
-        f"{_ENV_PREFIX}{section.upper()}"
-        f"{_ENV_NESTED_DELIMITER}{field.upper()}"
-    )
 
 
 class PositionSizingConfig(BaseSettings):
@@ -217,70 +170,6 @@ class RiskSettings(BaseServiceSettings):
             "risk_per_trade_pct",
             self.position_sizing.risk_per_trade_pct,
         )
-
-    @classmethod
-    def from_yaml(cls, yaml_path: str) -> "RiskSettings":
-        """Load settings from YAML file with environment overrides.
-
-        Precedence is **env var > YAML > code default**, matching the project
-        convention. YAML values are passed to the constructor *only* when no
-        corresponding environment variable is set; for any field that has an
-        env var, the YAML value is dropped so pydantic-settings' env source
-        (which outranks YAML here) wins.
-
-        Note: risk-engine keeps its own ``from_yaml`` (rather than the base
-        class's flat helper) because it must handle *nested* config sections
-        with their own ``RISK_<SECTION>__<FIELD>`` env vars. The verified
-        per-field nested-shadowing logic below is what the capital-affecting
-        precedence tests cover, so it is preserved exactly.
-        """
-        config_dict = {}
-
-        if os.path.exists(yaml_path):
-            with open(yaml_path, "r") as f:
-                yaml_config = yaml.safe_load(f) or {}
-
-            # Flatten nested configs for pydantic
-            config_dict = cls._flatten_yaml_config(yaml_config)
-
-        return cls(**config_dict)
-
-    @classmethod
-    def _flatten_yaml_config(cls, yaml_config: Dict) -> Dict:
-        """Convert nested YAML to constructor kwargs, env vars taking priority.
-
-        A YAML value is only emitted when its corresponding env var is unset.
-        Nested sections are emitted as plain dicts (not model instances) with
-        env-shadowed keys removed, so the parent settings' env source supplies
-        those fields on top of the YAML-provided ones.
-        """
-        result: Dict[str, Any] = {}
-
-        # Direct mappings — skip any key whose env var is set (env wins).
-        for key in _TOP_LEVEL_KEYS:
-            if key in yaml_config and _top_level_env_key(key) not in os.environ:
-                result[key] = yaml_config[key]
-
-        # Nested configs — drop fields whose nested env var is set, then pass
-        # the remaining YAML values as a plain dict so env overrides apply.
-        for section in _NESTED_SECTIONS:
-            if section not in yaml_config:
-                continue
-            section_values = {
-                field: value
-                for field, value in dict(yaml_config[section]).items()
-                if _nested_env_key(section, field) not in os.environ
-            }
-            if section_values:
-                result[section] = section_values
-
-        if "symbol_overrides" in yaml_config:
-            result["symbol_overrides"] = yaml_config["symbol_overrides"]
-
-        if "sector_groups" in yaml_config:
-            result["sector_groups"] = yaml_config["sector_groups"]
-
-        return result
 
 
 def load_settings(config_path: Optional[str] = None) -> RiskSettings:
