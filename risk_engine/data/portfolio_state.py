@@ -10,54 +10,49 @@ from pathlib import Path
 from typing import Optional
 
 import redis
+from trading_commons.redisx import RedisBase
 
 from ..config import RiskSettings
-from ..models.portfolio import Position, PortfolioState
+from ..models.portfolio import PortfolioState, Position
 
 logger = logging.getLogger(__name__)
 
 
-class PortfolioStateManager:
+class PortfolioStateManager(RedisBase):
     """
     Manages portfolio state loaded from Redis.
 
     Reads from the robinhood:positions key which is populated
     by the robinhood-sync service.
+
+    Uses :class:`trading_commons.redisx.RedisBase` for the connection
+    lifecycle (client creation, PING-verified connect, close). The per-op
+    semantics are preserved exactly: a transient Redis error returns the
+    cached/default value rather than retrying, so ``RedisBase._with_retry``
+    is intentionally *not* used here.
     """
 
     def __init__(self, settings: RiskSettings):
+        super().__init__(
+            host=settings.redis_host,
+            port=settings.redis_port,
+            db=settings.redis_db,
+            password=settings.redis_password or None,
+            decode_responses=True,
+        )
         self.settings = settings
-        self._redis: Optional[redis.Redis] = None
         self._cache: Optional[PortfolioState] = None
         self._cache_time: Optional[datetime] = None
         self._cache_ttl_seconds = 5  # Refresh every 5 seconds
 
-    def connect(self) -> bool:
-        """Connect to Redis."""
-        try:
-            self._redis = redis.Redis(
-                host=self.settings.redis_host,
-                port=self.settings.redis_port,
-                db=self.settings.redis_db,
-                password=self.settings.redis_password or None,
-                decode_responses=True,
-            )
-            # Test connection
-            self._redis.ping()
-            logger.info(
-                f"Connected to Redis at {self.settings.redis_host}:"
-                f"{self.settings.redis_port}"
-            )
-            return True
-        except redis.RedisError as e:
-            logger.error(f"Failed to connect to Redis: {e}")
-            return False
+    @property
+    def _redis(self) -> Optional[redis.Redis]:
+        """Alias for the underlying client (preserves the original attr name)."""
+        return self._client
 
-    def close(self) -> None:
-        """Close Redis connection."""
-        if self._redis:
-            self._redis.close()
-            self._redis = None
+    @_redis.setter
+    def _redis(self, value: Optional[redis.Redis]) -> None:
+        self._client = value
 
     def get_portfolio_state(self, force_refresh: bool = False) -> PortfolioState:
         """

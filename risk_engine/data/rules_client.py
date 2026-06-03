@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Dict, Optional
 
 import redis
+from trading_commons.redisx import RedisBase
 
 from ..config import RiskSettings
 
@@ -22,46 +23,39 @@ SYMBOL_RULES_PREFIX = "trading:rules:symbol:"
 EXIT_STRATEGY_KEY = "trading:rules:exit_strategy"
 
 
-class RulesClient:
+class RulesClient(RedisBase):
     """
     Client for reading rules from Redis cache.
 
     Used by risk-engine to get exit strategy (stop loss, profit target)
     for calculating stop loss alerts.
+
+    Uses :class:`trading_commons.redisx.RedisBase` for the connection
+    lifecycle. Per-op semantics are preserved exactly: a transient Redis
+    error returns the cached/default value rather than retrying.
     """
 
     def __init__(self, settings: RiskSettings):
+        super().__init__(
+            host=settings.redis_host,
+            port=settings.redis_port,
+            db=settings.redis_db,
+            password=settings.redis_password or None,
+            decode_responses=True,
+        )
         self.settings = settings
-        self._redis: Optional[redis.Redis] = None
         self._config_cache: Optional[Dict] = None
         self._cache_time: Optional[datetime] = None
         self._cache_ttl_seconds = 60  # Refresh from Redis every 60 seconds
 
-    def connect(self) -> bool:
-        """Connect to Redis."""
-        try:
-            self._redis = redis.Redis(
-                host=self.settings.redis_host,
-                port=self.settings.redis_port,
-                db=self.settings.redis_db,
-                password=self.settings.redis_password or None,
-                decode_responses=True,
-            )
-            self._redis.ping()
-            logger.info(
-                f"Rules client connected to Redis at "
-                f"{self.settings.redis_host}:{self.settings.redis_port}"
-            )
-            return True
-        except redis.RedisError as e:
-            logger.error(f"Failed to connect to Redis for rules: {e}")
-            return False
+    @property
+    def _redis(self) -> Optional[redis.Redis]:
+        """Alias for the underlying client (preserves the original attr name)."""
+        return self._client
 
-    def close(self) -> None:
-        """Close Redis connection."""
-        if self._redis:
-            self._redis.close()
-            self._redis = None
+    @_redis.setter
+    def _redis(self, value: Optional[redis.Redis]) -> None:
+        self._client = value
 
     def get_exit_strategy(self, symbol: str) -> Dict[str, float]:
         """

@@ -1,15 +1,26 @@
 """
 Risk engine configuration.
+
+``RiskSettings`` subclasses :class:`trading_commons.config.BaseServiceSettings`
+to inherit the shared Kafka/Redis/Telegram fields, Docker-secrets loading
+(``/run/secrets/<name>`` via ``SECRET_FIELDS``), and the ``redis_url`` helper.
+
+The ``from_yaml`` precedence logic (**env > YAML > defaults**) is kept local
+and unchanged: risk-engine has *nested* config sections (position_sizing,
+portfolio_risk, var, ...) with their own env vars, which the base class's
+flat ``from_yaml`` does not handle. The repo's verified per-field nested
+flattening is preserved exactly so the capital-affecting precedence tests
+stay green.
 """
 
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, ClassVar, Dict, List, Optional
 
 import yaml
-from pydantic import Field, ConfigDict
-from pydantic_settings import BaseSettings
-
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from trading_commons.config import BaseServiceSettings
 
 # Env var prefix / nested delimiter — kept in sync with ``RiskSettings``'
 # ``model_config``. Used by ``from_yaml`` to detect which fields are set via
@@ -115,14 +126,19 @@ class TradeRiskConfig(BaseSettings):
     min_volume_pct: float = 0.50
 
 
-class RiskSettings(BaseSettings):
-    """Main risk engine settings."""
+class RiskSettings(BaseServiceSettings):
+    """Main risk engine settings.
 
-    # Redis configuration
-    redis_host: str = Field(default="localhost")
-    redis_port: int = Field(default=6379)
-    redis_db: int = Field(default=0)
-    redis_password: Optional[str] = Field(default=None)
+    Subclasses :class:`BaseServiceSettings` to inherit the shared Kafka/
+    Redis/Telegram fields, Docker-secrets loading, and ``redis_url``. The
+    base ``redis_host``/``redis_port``/``redis_db``/``redis_password`` and
+    ``log_level`` fields are reused; risk-engine adds its TimescaleDB,
+    positions-key, and nested risk-module fields.
+    """
+
+    # Redis configuration (redis_host/port/db/password inherited from base;
+    # redeclared with the same defaults for clarity — risk-engine's only
+    # additional Redis field is the positions key).
     redis_positions_key: str = Field(default="robinhood:positions")
 
     # TimescaleDB configuration
@@ -151,12 +167,22 @@ class RiskSettings(BaseSettings):
     # Sector groupings for concentration limits
     sector_groups: Dict[str, List[str]] = Field(default_factory=dict)
 
-    # Logging
-    log_level: str = Field(default="INFO")
-
-    model_config = ConfigDict(
+    model_config = SettingsConfigDict(
         env_prefix="RISK_",
         env_nested_delimiter="__",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # Sensitive fields loadable from Docker secrets (/run/secrets/<name>).
+    # Extends the base's secret fields with risk-engine's TimescaleDB password.
+    SECRET_FIELDS: ClassVar[tuple[str, ...]] = (
+        "redis_password",
+        "telegram_bot_token",
+        "telegram_chat_id",
+        "timescale_password",
     )
 
     def get_symbol_config(
@@ -201,6 +227,12 @@ class RiskSettings(BaseSettings):
         corresponding environment variable is set; for any field that has an
         env var, the YAML value is dropped so pydantic-settings' env source
         (which outranks YAML here) wins.
+
+        Note: risk-engine keeps its own ``from_yaml`` (rather than the base
+        class's flat helper) because it must handle *nested* config sections
+        with their own ``RISK_<SECTION>__<FIELD>`` env vars. The verified
+        per-field nested-shadowing logic below is what the capital-affecting
+        precedence tests cover, so it is preserved exactly.
         """
         config_dict = {}
 
