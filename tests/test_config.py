@@ -346,3 +346,84 @@ class TestLoadSettings:
         monkeypatch.chdir(tmp_path)
         s = load_settings(None)
         assert isinstance(s, RiskSettings)
+
+
+# ---------------------------------------------------------------------------
+# Config precedence: env var > YAML > code default
+#
+# Regression coverage for the inverted-precedence bug where from_yaml passed
+# YAML values as constructor kwargs (highest priority in pydantic-settings),
+# causing YAML to silently override environment variables. These are
+# capital-affecting risk limits, so env must always win.
+# ---------------------------------------------------------------------------
+
+
+class TestConfigPrecedence:
+    def test_env_beats_yaml_top_level(self, monkeypatch, tmp_path):
+        """Env var must win over a conflicting YAML value (top-level field)."""
+        monkeypatch.setenv("RISK_REDIS_HOST", "env.host")
+        yaml_path = tmp_path / "config.yaml"
+        yaml_path.write_text(yaml.dump({"redis_host": "yaml.host"}))
+
+        s = RiskSettings.from_yaml(str(yaml_path))
+
+        assert s.redis_host == "env.host"
+
+    def test_env_beats_yaml_nested(self, monkeypatch, tmp_path):
+        """Env var must win over conflicting YAML in a nested risk config."""
+        monkeypatch.setenv(
+            "RISK_POSITION_SIZING__RISK_PER_TRADE_PCT", "0.099"
+        )
+        yaml_path = tmp_path / "config.yaml"
+        yaml_path.write_text(
+            yaml.dump({"position_sizing": {"risk_per_trade_pct": 0.011}})
+        )
+
+        s = RiskSettings.from_yaml(str(yaml_path))
+
+        assert s.position_sizing.risk_per_trade_pct == 0.099
+
+    def test_yaml_beats_default_top_level(self, tmp_path):
+        """With no env var, YAML must still override the code default."""
+        yaml_path = tmp_path / "config.yaml"
+        yaml_path.write_text(yaml.dump({"redis_host": "yaml.host"}))
+
+        s = RiskSettings.from_yaml(str(yaml_path))
+
+        assert s.redis_host == "yaml.host"  # default is "localhost"
+
+    def test_yaml_beats_default_nested(self, tmp_path):
+        """With no env var, nested YAML must override the code default."""
+        yaml_path = tmp_path / "config.yaml"
+        yaml_path.write_text(
+            yaml.dump({"position_sizing": {"risk_per_trade_pct": 0.011}})
+        )
+
+        s = RiskSettings.from_yaml(str(yaml_path))
+
+        assert s.position_sizing.risk_per_trade_pct == 0.011  # default 0.02
+
+    def test_yaml_applies_to_sibling_when_env_set_for_other_field(
+        self, monkeypatch, tmp_path
+    ):
+        """Env overriding one nested field must not drop sibling YAML fields."""
+        monkeypatch.setenv(
+            "RISK_POSITION_SIZING__RISK_PER_TRADE_PCT", "0.099"
+        )
+        yaml_path = tmp_path / "config.yaml"
+        yaml_path.write_text(
+            yaml.dump(
+                {
+                    "position_sizing": {
+                        "risk_per_trade_pct": 0.011,  # shadowed by env
+                        "max_position_pct": 0.13,  # only in YAML
+                    }
+                }
+            )
+        )
+
+        s = RiskSettings.from_yaml(str(yaml_path))
+
+        assert s.position_sizing.risk_per_trade_pct == 0.099  # env wins
+        assert s.position_sizing.max_position_pct == 0.13  # YAML wins
+
