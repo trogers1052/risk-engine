@@ -291,3 +291,32 @@ class TestGetPortfolioReturns:
     def test_no_returns_data(self, loader):
         loader.get_multiple_returns = MagicMock(return_value=None)
         assert loader.get_portfolio_returns({"AAPL": 1.0}) is None
+
+
+
+class TestGetAverageVolume:
+    def _loader_with_rows(self, loader, rows):
+        mock_conn = MagicMock()
+        loader._conn = mock_conn
+        mock_cursor = MagicMock()
+        mock_conn.cursor.return_value.__enter__ = MagicMock(return_value=mock_cursor)
+        mock_conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
+        mock_cursor.fetchall.return_value = rows
+        return loader
+
+    def test_decimal_rows_return_plain_float(self, loader):
+        """sum(volume) arrives as Decimal; callers divide floats by the result."""
+        from decimal import Decimal
+
+        self._loader_with_rows(loader, [
+            {"date": datetime(2026, 12, 16), "daily_volume": Decimal("1000")},
+            {"date": datetime(2026, 12, 15), "daily_volume": Decimal("3000")},
+        ])
+        avg = loader.get_average_volume("WPM", lookback_days=20)
+        assert type(avg) is float
+        assert avg == 2000.0
+        assert 1500.0 / avg == 0.75  # the operation that used to raise TypeError
+
+    def test_no_rows_returns_none(self, loader):
+        self._loader_with_rows(loader, [])
+        assert loader.get_average_volume("WPM") is None
