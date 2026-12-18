@@ -1418,3 +1418,44 @@ class TestRegimeAwareLimits:
         context = self._make_context(num_positions=0)
         result = check.check(context)
         assert any("regime-adjusted" in w.lower() for w in result.warnings)
+
+
+class TestLiquidityDecimalVolume:
+    """Regression: avg volume from TimescaleDB is Decimal; float / Decimal crashed.
+
+    The TypeError fail-closed decision-engine's risk gate, so every BUY that
+    reached the liquidity fallback was blocked (seen live 2026-12-17 on WPM).
+    """
+
+    def _context(self, portfolio, indicators):
+        base = {"close": 150.0, "atr_14": 3.0, "sma_200": 140.0}
+        base.update(indicators)
+        return RiskCheckContext(
+            symbol="WPM",
+            signal_type="BUY",
+            confidence=0.8,
+            indicators=base,
+            portfolio=portfolio,
+            current_price=150.0,
+        )
+
+    def test_decimal_db_average_does_not_crash(self, settings, portfolio):
+        from decimal import Decimal
+
+        market_data = MagicMock()
+        market_data.get_average_volume.return_value = Decimal("800000")
+        check = TradeRiskCheck(settings, market_data=market_data)
+
+        result = check.check(self._context(portfolio, {"volume": 1000000.0}))
+        assert result.passes is True
+
+    def test_decimal_db_average_still_rejects_low_volume(self, settings, portfolio):
+        from decimal import Decimal
+
+        market_data = MagicMock()
+        market_data.get_average_volume.return_value = Decimal("10000000")
+        check = TradeRiskCheck(settings, market_data=market_data)
+
+        result = check.check(self._context(portfolio, {"volume": 1000.0}))
+        assert result.passes is False
+        assert "liquidity" in result.reason.lower()

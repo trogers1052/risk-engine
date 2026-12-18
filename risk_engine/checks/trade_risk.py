@@ -201,6 +201,15 @@ class TradeRiskCheck(RiskCheck):
             warnings.append("Volume data not available for liquidity check")
             return None
 
+        # Normalise numeric types (indicator payloads or DB rows may carry
+        # Decimal/int/numpy values); mixing float and Decimal raises TypeError.
+        try:
+            volume = float(volume)
+            avg_volume = float(avg_volume)
+        except (TypeError, ValueError):
+            warnings.append("Volume data not numeric for liquidity check")
+            return None
+
         if avg_volume <= 0:
             warnings.append("Invalid average volume data")
             return None

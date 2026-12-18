@@ -14,8 +14,16 @@ RUN adduser --disabled-password --gecos "" appuser
 # Copy requirements first for better caching
 COPY requirements.txt .
 
-# Install Python dependencies
-RUN pip install --no-cache-dir -r requirements.txt
+# Install Python dependencies.
+#
+# git is required at build time only: trading-py-commons is installed from a
+# `git+https://` URL. It is installed and purged in a single layer so it never
+# reaches the runtime image.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && pip install --no-cache-dir -r requirements.txt \
+    && apt-get purge -y --auto-remove git \
+    && rm -rf /var/lib/apt/lists/*
 
 # Copy application code
 COPY risk_engine/ ./risk_engine/

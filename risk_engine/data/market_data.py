@@ -281,11 +281,14 @@ class MarketDataLoader:
             if not rows:
                 return None
 
-            volumes = [row["daily_volume"] for row in rows if row["daily_volume"]]
+            # sum(volume) comes back from Postgres as Decimal; return a float so
+            # callers can mix it with float indicator volumes (float / Decimal
+            # raises TypeError, which fail-closed the whole BUY risk gate).
+            volumes = [float(row["daily_volume"]) for row in rows if row["daily_volume"]]
             if not volumes:
                 return None
 
-            return np.mean(volumes)
+            return float(np.mean(volumes))
 
         except psycopg2.Error as e:
             logger.error(f"Database error fetching volume for {symbol}: {e}")
